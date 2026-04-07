@@ -1,0 +1,51 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: multimodal-ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+
+  model-pull:
+    image: curlimages/curl:latest
+    container_name: multimodal-model-pull
+    depends_on:
+      ollama:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for Ollama..."
+        until curl -sf http://ollama:11434/api/tags > /dev/null 2>&1; do sleep 2; done
+        echo "Pulling gemma4:e4b (this may take a while on first run)..."
+        curl -f http://ollama:11434/api/pull -d '{"name":"gemma4:e4b"}' --max-time 3600
+        echo "Model ready!"
+
+  app:
+    build: .
+    container_name: multimodal-app
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./chroma_data:/app/chroma_data
+    env_file:
+      - .env
+    depends_on:
+      model-pull:
+        condition: service_completed_successfully
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
